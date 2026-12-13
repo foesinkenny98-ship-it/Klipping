@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Klipper</title>
+<style>
+  :root { --bg:#111216; --card:#1a1c22; --line:#2e313a; --text:#eceef2; --dim:#9298a6; --accent:#ffd23f; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,sans-serif; }
+  main { max-width:1100px; margin:auto; padding:24px 16px 80px; display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
+  h1 { margin:0; font-size:28px; } h1 span { color:var(--accent); }
+  h2 { margin:0 0 12px; font-size:16px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  input, select, textarea, button { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  button { cursor:pointer; } button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#151515; border-color:var(--accent); font-weight:700; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .grow { flex:1; min-width:160px; }
+  .dim { color:var(--dim); font-size:13px; }
+  .stage { position:relative; aspect-ratio:16/9; background:#000; border-radius:8px; overflow:hidden; }
+  .stage iframe, .stage video { width:100%; height:100%; border:0; }
+  .stage [hidden] { display:none; }
+  #frame { position:absolute; top:0; bottom:0; border:2px solid var(--accent); box-shadow:0 0 0 2000px #0009; pointer-events:none; display:none; }
+  #capPreview { position:absolute; left:4%; right:4%; bottom:18%; text-align:center; font:700 clamp(12px,2.2vw,22px)/1.25 Arial,sans-serif; text-shadow:0 0 4px #000,0 0 4px #000; white-space:pre-line; }
+  .item { display:grid; grid-template-columns:90px 90px 1fr auto auto; gap:6px; margin-bottom:6px; }
+  .item input { width:100%; min-width:0; }
+  #caps { max-height:320px; overflow:auto; }
+  #caps .item { grid-template-columns:90px 90px 1fr auto; }
+  .formats { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:8px; }
+  .formats label { border:1px solid var(--line); border-radius:8px; padding:8px 10px; cursor:pointer; }
+  .formats label:has(:checked) { border-color:var(--accent); }
+  #status { white-space:pre-wrap; margin-top:10px; }
+  #file { max-width:100%; min-width:0; }
+  #files a { color:var(--accent); display:block; }
+  @media (max-width:600px) { .item, #caps .item { grid-template-columns:1fr 1fr; } .item .title, #caps .item input:nth-child(3) { grid-column:1/-1; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Klip<span>per</span></h1>
+    <div class="dim">Tempel link YouTube, pilih bagian, pilih format, kasih caption. Pakai hanya untuk video milik sendiri atau yang sudah diizinkan.</div>
+  </header>
+
+  <section>
+    <h2>1. Link video</h2>
+    <div class="row">
+      <input id="url" class="grow" placeholder="https://www.youtube.com/watch?v=...">
+      <button id="load" class="primary">Muat</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label class="dim" for="file">atau pakai file video sendiri (kalau download ditolak):</label>
+      <input type="file" id="file" accept="video/*">
+    </div>
+    <div class="dim" id="uploadStatus"></div>
+  </section>
+
+  <section>
+    <h2>2. Pilih bagian</h2>
+    <div class="stage"><div id="player"></div><video id="local" controls playsinline hidden></video><div id="frame"><div id="capPreview"></div></div></div>
+    <div class="row" style="margin:10px 0">
+      <button id="markStart">[ Mulai di sini</button>
+      <button id="markEnd">Selesai di sini ]</button>
+      <input id="start" style="width:100px" placeholder="0:00" aria-label="Waktu mulai">
+      <span>sampai</span>
+      <input id="end" style="width:100px" placeholder="0:30" aria-label="Waktu selesai">
+      <button id="addClip" class="primary">+ Tambah klip</button>
+    </div>
+    <div class="dim" style="margin-bottom:8px">Kolom ketiga = judul/hook yang tampil di atas video (boleh kosong).</div>
+    <div id="clips"></div>
+  </section>
+
+  <section>
+    <h2>3. Format output (boleh lebih dari satu)</h2>
+    <div class="formats" id="formats"></div>
+    <div class="row" style="margin-top:12px">
+      <label>Bingkai
+        <select id="framing">
+          <option value="crop">Crop penuh</option>
+          <option value="blur">Video utuh + latar blur</option>
+          <option value="pad">Video utuh + bar hitam</option>
+        </select>
+      </label>
+      <label class="grow" id="cropWrap">Geser posisi crop <input type="range" id="cropX" min="0" max="100" value="50" style="vertical-align:middle"></label>
+    </div>
+    <div class="dim" id="warn"></div>
+  </section>
+
+  <section>
+    <h2>4. Caption</h2>
+    <div class="row">
+      <button id="addCap">+ Caption di posisi sekarang</button>
+      <select id="lang" aria-label="Bahasa subtitle"><option value="id">Indonesia</option><option value="en">English</option></select>
+      <button id="subs">Ambil subtitle YouTube</button>
+      <button id="clearCaps">Hapus semua</button>
+    </div>
+    <div class="dim" style="margin:8px 0">Waktu mengikuti video asli. Subtitle otomatis sering salah kata, cek dulu sebelum render.</div>
+    <div id="caps"></div>
+    <div class="row" style="margin-top:10px">
+      <label>Ukuran <select id="size"><option value="s">Kecil</option><option value="m" selected>Sedang</option><option value="l">Besar</option></select></label>
+      <label>Warna <select id="color"><option value="white">Putih</option><option value="yellow">Kuning</option><option value="green">Hijau</option></select></label>
+      <label>Posisi <select id="position"><option value="bottom">Bawah</option><option value="middle">Tengah</option><option value="top">Atas</option></select></label>
+      <label><input type="checkbox" id="box"> Kotak latar</label>
+    </div>
+  </section>
+
+  <section>
+    <button id="render" class="primary" style="width:100%;font-size:17px">Buat video</button>
+    <div id="status"></div>
+    <div id="files"></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const FORMATS = [
+  ["shorts","YouTube Shorts","9:16",9/16], ["reels","Instagram Reels","9:16",9/16],
+  ["tiktok","TikTok","9:16",9/16], ["story","IG / WA Story","9:16",9/16],
+  ["feed","IG Feed","4:5",4/5], ["square","Persegi","1:1",1], ["landscape","YouTube biasa","16:9",16/9]
+];
+const COLORS = { white:"#fff", yellow:"#ffe500", green:"#66ff66" };
+let player, videoUrl = "", upload = "", clips = [], captions = [];
+
+$("formats").innerHTML = FORMATS.map(([id,name,ratio]) =>
+  `<label><input type="checkbox" value="${id}" ${id==="shorts"?"checked":""}> ${name} <span class="dim">${ratio}</span></label>`).join("");
+
+function videoId(url) {
+  const m = url.match(/(?:youtu\.be\/|[?&]v=|\/(?:shorts|live|embed)\/)([\w-]{11})/);
+  return m && m[1];
+}
+function toSeconds(text) {
+  const parts = String(text).trim().replace(",", ".").split(":");
+  if (!parts.every(p => p !== "" && !isNaN(p)) || parts.length > 3) return NaN;
+  return parts.reduce((total, p) => total * 60 + Number(p), 0);
+}
+function toTime(sec) {
+  const tenths = Math.round(sec * 10), m = Math.floor(tenths / 600), s = (tenths % 600) / 10;
+  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+}
+const now = () => upload ? $("local").currentTime : player && player.getCurrentTime ? player.getCurrentTime() : 0;
+function seek(sec) {
+  if (upload) $("local").currentTime = sec;
+  else if (player && player.seekTo) player.seekTo(sec, true);
+}
+// Ganti antara player YouTube dan file sendiri
+function showLocal(on) {
+  $("local").hidden = !on;
+  const yt = $("player");
+  if (yt) yt.hidden = on;
+  if (on && player && player.pauseVideo) player.pauseVideo();
+  if (!on) { $("local").pause(); upload = ""; $("file").value = ""; $("uploadStatus").textContent = ""; }
+}
+function resetWork() {
+  if (!clips.length && !captions.length) return true;
+  if (!confirm("Ganti video akan menghapus klip dan caption. Lanjut?")) return false;
+  clips = []; captions = []; drawClips(); drawCaps();
+  return true;
+}
+const say = (text) => $("status").textContent = text;
+
+function loadVideo() {
+  const id = videoId($("url").value);
+  if (!id) return alert("Link YouTube tidak dikenali.");
+  const changed = upload || (videoUrl && videoUrl !== $("url").value);
+  if (changed && !resetWork()) return;
+  showLocal(false);
+  videoUrl = $("url").value;
+  if (player && player.loadVideoById) return player.cueVideoById(id);
+  const make = () => player = new YT.Player("player", { videoId:id, playerVars:{ rel:0 } });
+  if (window.YT && YT.Player) return make();
+  window.onYouTubeIframeAPIReady = make;
+  const script = document.createElement("script");
+  script.src = "https://www.youtube.com/iframe_api";
+  document.head.append(script);
+}
+
+// Baris input untuk klip dan caption
+function row(item, field) {
+  const input = document.createElement("input");
+  const isTime = field === "start" || field === "end";
+  input.value = isTime ? toTime(item[field]) : item[field];
+  if (!isTime) { input.className = "title"; input.placeholder = field === "title" ? "Judul / hook" : "Teks caption"; }
+  input.oninput = () => {
+    const value = isTime ? toSeconds(input.value) : input.value;
+    if (!Number.isNaN(value)) item[field] = value;
+    check();
+  };
+  return input;
+}
+function button(label, action) {
+  const b = document.createElement("button");
+  b.textContent = label; b.onclick = action; return b;
+}
+function draw(target, list, textField, redraw, extra) {
+  $(target).replaceChildren(...list.map((item, i) => {
+    const div = document.createElement("div");
+    div.className = "item";
+    div.append(...["start","end",textField].map(f => row(item, f)));
+    if (extra) div.append(extra(item));
+    div.append(button("✕", () => { list.splice(i, 1); redraw(); }));
+    return div;
+  }));
+  check();
+}
+const drawClips = () => draw("clips", clips, "title", drawClips,
+  clip => button("▶", () => seek(clip.start)));
+const drawCaps = () => draw("caps", captions, "text", drawCaps);
+
+const chosen = () => [...document.querySelectorAll("#formats input:checked")].map(i => i.value);
+function check() {
+  const long = chosen().includes("shorts") && clips.some(c => c.end - c.start > 180);
+  $("warn").textContent = long ? "Ada klip lebih dari 3 menit; YouTube tidak menganggapnya Shorts." : "";
+}
+
+// Kotak pratinjau area crop di atas player (asumsi video sumber 16:9)
+function preview() {
+  const format = FORMATS.find(f => f[0] === chosen()[0]);
+  const frame = $("frame"), crop = $("framing").value === "crop";
+  $("cropWrap").style.visibility = crop ? "visible" : "hidden";
+  frame.style.display = (videoUrl || upload) && format ? "block" : "none";
+  if (!format) return;
+  const width = Math.min(1, format[3] / (16/9));
+  frame.style.width = `${width * 100}%`;
+  frame.style.left = `${(1 - width) * (crop ? $("cropX").value / 100 : .5) * 100}%`;
+  const t = now(), cap = captions.find(c => t >= c.start && t < c.end), el = $("capPreview");
+  el.textContent = cap ? cap.text : "";
+  el.style.color = COLORS[$("color").value];
+  const pos = $("position").value;
+  el.style.top = pos === "top" ? "18%" : pos === "middle" ? "45%" : "auto";
+  el.style.bottom = pos === "bottom" ? "18%" : "auto";
+}
+setInterval(preview, 200);
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  let json;
+  try { json = await res.json(); }
+  catch { throw new Error(`Server Klipper tidak menjawab (HTTP ${res.status}). Cek terminal Codespaces, jalankan "python app.py", lalu muat ulang halaman ini.`); }
+  if (!res.ok) throw new Error(json.error);
+  return json;
+}
+const post = (path, data) => api(path, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(data) });
+
+$("load").onclick = loadVideo;
+$("file").onchange = async () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  if ((videoUrl || upload) && !resetWork()) return $("file").value = "";
+  $("render").disabled = true; $("uploadStatus").textContent = "Mengupload...";
+  try {
+    const json = await api("/api/upload", { method:"POST", headers:{ "Content-Type":"application/octet-stream" }, body:file });
+    upload = json.upload; videoUrl = "";
+    showLocal(true);
+    $("local").src = URL.createObjectURL(file);
+    $("uploadStatus").textContent = "Siap: " + file.name;
+  } catch (e) { $("uploadStatus").textContent = "Upload gagal: " + e.message; }
+  finally { $("render").disabled = false; }
+};
+$("url").onkeydown = e => { if (e.key === "Enter") loadVideo(); };
+$("markStart").onclick = () => $("start").value = toTime(now());
+$("markEnd").onclick = () => $("end").value = toTime(now());
+$("addClip").onclick = () => {
+  const start = toSeconds($("start").value), end = toSeconds($("end").value);
+  if (!(end > start)) return alert("Isi waktu mulai dan selesai; selesai harus lebih besar.");
+  clips.push({ start, end, title:"" }); drawClips();
+};
+$("addCap").onclick = () => {
+  const start = now();
+  captions.push({ start, end:start + 3, text:"" });
+  captions.sort((a, b) => a.start - b.start); drawCaps();
+};
+$("clearCaps").onclick = () => { if (confirm("Hapus semua caption?")) { captions = []; drawCaps(); } };
+$("subs").onclick = async () => {
+  if (!clips.length) return alert("Tambah klip dulu, subtitle diambil sesuai bagian klip.");
+  $("subs").disabled = true; say("Mengambil subtitle...");
+  try {
+    const data = await post("/api/subtitles", { url:videoUrl || $("url").value, lang:$("lang").value });
+    const inside = data.captions.filter(c => clips.some(k => c.end > k.start && c.start < k.end));
+    if (captions.length && !confirm("Ganti caption yang sudah ada?")) return say("");
+    captions = inside; drawCaps(); say(`${inside.length} baris subtitle dimasukkan.`);
+  } catch (e) { say("Gagal: " + e.message); }
+  finally { $("subs").disabled = false; }
+};
+$("formats").onchange = check;
+
+$("render").onclick = async () => {
+  if (!clips.length) return alert("Tambah minimal satu klip.");
+  $("render").disabled = true; $("files").replaceChildren(); say("Mengirim...");
+  try {
+    const { job } = await post("/api/render", {
+      url:videoUrl || $("url").value, upload, clips, captions, formats:chosen(),
+      framing:$("framing").value, cropX:$("cropX").value / 100,
+      style:{ size:$("size").value, color:$("color").value, position:$("position").value, box:$("box").checked }
+    });
+    let misses = 0;
+    for (;;) {
+      await new Promise(r => setTimeout(r, 1500));
+      let state;
+      try { state = await api(`/api/job/${job}`); misses = 0; }
+      catch (e) {
+        if (++misses >= 20) throw e;
+        say("Koneksi ke server terputus, mencoba lagi...");
+        continue;
+      }
+      say(state.status === "error" ? "Gagal:\n" + state.message : state.message);
+      $("files").replaceChildren(...state.files.map(name => {
+        const a = document.createElement("a");
+        a.href = `/files/${job}/${name}`; a.textContent = "⬇ " + name; return a;
+      }));
+      if (state.status !== "running") break;
+    }
+  } catch (e) { say("Gagal: " + e.message); }
+  finally { $("render").disabled = false; }
+};
+</script>
+</body>
+</html>
